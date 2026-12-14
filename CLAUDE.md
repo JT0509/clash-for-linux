@@ -1,5 +1,8 @@
 # CLAUDE.md —— Linux 侧交接文档
 
+> **🆕 2026-12-14 重要同步（双车道 AI 隔离方案）**：
+> 如果用户本次是为了**同步 Windows 侧最新验证的双车道隔离方案（Google/AGY/YouTube 全量五重锁走副订阅日区家宽 + Codex/OpenAI 与全部日常流量走主订阅低共享美区）**，请**优先阅读并按 [docs/DUAL-LANE-AI-HANDOFF.md](docs/DUAL-LANE-AI-HANDOFF.md) 执行**（使用 `scripts/import-dual-lane.sh` + `config/config.dual-lane-ai.yaml`，GUI 模式使用 `config/clash-verge-script.dual-lane-ai.js`），切勿直接用单订阅脚本覆盖。
+
 本仓库在 Windows 侧生成，需要你在本机（Debian/Ubuntu）完成安装、订阅导入和验证。
 请按顺序执行，每步验证通过再进入下一步。
 
