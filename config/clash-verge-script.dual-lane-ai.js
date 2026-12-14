@@ -64,23 +64,45 @@ function main(config, profileName) {
   };
   config["proxy-groups"] = [googleGroup, ...filteredGroups];
 
-  // 3. 五重零漏网规则（插在规则表最顶部）
+  const hasAdGroup = groups.some((g) => g && g.name === "🛑 拦截广告");
+  const adPreserveRules = hasAdGroup
+    ? [
+        // 保留主订阅原有的 Google 广告追踪拦截，防止第三方网页广告白烧 3 倍日区家宽流量
+        "DOMAIN-SUFFIX,doubleclick.com,🛑 拦截广告",
+        "DOMAIN-SUFFIX,doubleclick.net,🛑 拦截广告",
+        "DOMAIN-SUFFIX,googlesyndication.com,🛑 拦截广告",
+        "DOMAIN-SUFFIX,googleadservices.com,🛑 拦截广告",
+        "DOMAIN-SUFFIX,google-analytics.com,🛑 拦截广告",
+      ]
+    : [];
+
+  // 3. 零漏网规则（插在规则表最顶部，局域网/环回最优先直连）
   const topRules = [
-    // 本地回环与局域网直连（防止本地 MCP / IPC 被代理）
+    // Layer 0: 本地回环、局域网与 IPv6 私有段直连（防止本地 MCP / IPC / 局域网服务被代理）
+    "DOMAIN,localhost,DIRECT",
     "DOMAIN-SUFFIX,local,DIRECT",
+    "DOMAIN-SUFFIX,lan,DIRECT",
     "IP-CIDR,127.0.0.0/8,DIRECT,no-resolve",
     "IP-CIDR,10.0.0.0/8,DIRECT,no-resolve",
     "IP-CIDR,172.16.0.0/12,DIRECT,no-resolve",
     "IP-CIDR,192.168.0.0/16,DIRECT,no-resolve",
     "IP-CIDR,100.64.0.0/10,DIRECT,no-resolve",
+    "IP-CIDR,169.254.0.0/16,DIRECT,no-resolve",
+    "IP-CIDR6,::1/128,DIRECT,no-resolve",
+    "IP-CIDR6,fc00::/7,DIRECT,no-resolve",
+    "IP-CIDR6,fe80::/10,DIRECT,no-resolve",
 
-    // Layer 1: Linux Antigravity / Gemini 进程名硬锁
+    // Layer 1: Linux Antigravity / Gemini 进程硬锁（language_server 按路径限定防误伤其他 IDE）
     `PROCESS-NAME,antigravity,${googleGroupName}`,
     `PROCESS-NAME,Antigravity,${googleGroupName}`,
+    `PROCESS-NAME,agy-desktop-helper,${googleGroupName}`,
     `PROCESS-NAME,language_server_linux_x64,${googleGroupName}`,
     `PROCESS-NAME,language_server_linux_arm64,${googleGroupName}`,
-    `PROCESS-NAME,language_server,${googleGroupName}`,
+    `PROCESS-PATH-REGEX,(?i)/antigravity/.*language_server,${googleGroupName}`,
     `PROCESS-NAME,gemini,${googleGroupName}`,
+
+    // Layer 1.5: 浏览器侧恢复原有 Google 广告拦截（不干扰 Layer 1 客户端自身连接）
+    ...adPreserveRules,
 
     // Layer 2: 官方全量 GeoSite 库
     `GEOSITE,google,${googleGroupName}`,
@@ -122,6 +144,7 @@ function main(config, profileName) {
     `IP-ASN,15169,${googleGroupName},no-resolve`,
 
     // Layer 5: OpenAI / Codex 显式锚定主组（美区低共享节点）
+    `GEOSITE,openai,${mainGroup}`,
     `DOMAIN-SUFFIX,chatgpt.com,${mainGroup}`,
     `DOMAIN-SUFFIX,openai.com,${mainGroup}`,
     `DOMAIN-SUFFIX,oaistatic.com,${mainGroup}`,

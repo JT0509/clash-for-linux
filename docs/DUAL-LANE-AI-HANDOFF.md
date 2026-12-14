@@ -27,8 +27,9 @@
 
 | 车道 | 对应策略组 | 走哪份订阅 | 覆盖流量范围 | 设计目的 |
 | :--- | :--- | :--- | :--- | :--- |
-| **车道 1** | `🇯🇵 Google / AGY 专属` | **副订阅**（`jp_sub.yaml`，默认 `日本家宽`，备选 1x 日区） | **五重锁全覆盖**：AGY/Gemini 进程 + `GEOSITE,google` (1,080 条) + `GEOSITE,youtube` (178 条) + 现代 Google/DeepMind/AGY 域名补全 + `GEOIP,google` + `IP-ASN,15169` | 100% 防止 Google 账号裂脑漏网；避开主订阅高风险香港广播日区；只跑 Google 生态尽量省 100G 永久包 |
-| **车道 2** | `PROXY`（GUI 模式下为原主组） | **主订阅**（`main_sub.yaml`，固定选低共享原生美区节点） | Codex / OpenAI + GitHub + 其余全部非 Google 日常外网流量 | 固定单一干净低共享美区稳住 Codex；日常大流量全走自动续费大流量池，不烧 100G 永久包 |
+| **直连优先层** | `DIRECT` / `国内网站` | 本地直连 | **Layer 0**（IPv4/IPv6 本地回环、`localhost`、`*.local`、`*.lan`、局域网/链路本地私网）优先于进程规则；底部保留 `GEOSITE,cn` + `GEOIP,CN` 国内直连 | 防止 IDE 本地 MCP/局域网调试被进程规则误拐，确保国内网站与宽带直连不被破坏 |
+| **车道 1** | `🇯🇵 Google / AGY 专属` | **副订阅**（`jp_sub.yaml`，默认 `日本家宽`，备选 1x 日区） | **五重锁全覆盖**：AGY/Gemini 进程（`language_server` 按 `/antigravity/` 路径限定，防误伤其他 IDE）+ `GEOSITE,google` (1,080 条) + `GEOSITE,youtube` (178 条) + 现代 Google/DeepMind/AGY 域名补全 + `GEOIP,google` + `IP-ASN,15169`；同时在浏览器层保留 Google 广告追踪域拦截（`doubleclick`/`googlesyndication`/`googleadservices`/`google-analytics`） | 100% 防止 Google 账号裂脑漏网；避开主订阅高风险香港广播日区；阻断第三方网页广告避免白烧 3 倍 100G 永久包 |
+| **车道 2** | `PROXY`（GUI 模式下为原主组） | **主订阅**（`main_sub.yaml`，固定选低共享原生美区节点） | `GEOSITE,openai` (25 条) + 7 条 Codex/OpenAI 核心域名显式锚定 + GitHub + 其余全部非 Google 日常外网流量 | 固定单一干净低共享美区稳住 Codex；日常大流量全走自动续费大流量池，不烧 100G 永久包 |
 
 ---
 
@@ -43,11 +44,11 @@
    ```
    若尚未安装 `mihomo`，先按 `CLAUDE.md` 执行 `MODE=cli sudo -E ./install.sh`。
 
-2. **核对本机 Linux 下 Antigravity 真实进程名**（重要！不同版本二进制名可能略有差异）：
+2. **核对本机 Linux 下 Antigravity 真实进程名与路径**（重要！不同版本二进制名可能略有差异）：
    ```bash
-   ps -eo comm | grep -iE 'antigravity|language_server|gemini|agy' | sort -u
+   ps -eo comm,args | grep -iE 'antigravity|language_server|gemini|agy' | grep -v grep | sort -u
    ```
-   核对输出是否全部已包含在 `config/config.dual-lane-ai.yaml` 的 `PROCESS-NAME` 列表中；若出现未收录的进程名，请先补充到 `/etc/mihomo/config.yaml` 的规则顶部再重载。
+   核对输出是否已被 `config/config.dual-lane-ai.yaml` 的 `PROCESS-NAME` / `PROCESS-PATH-REGEX` 覆盖；若出现未收录的进程名，请先补充到 `/etc/mihomo/config.yaml` 的 Layer 1（保持在 Layer 0 局域网直连规则之后）再重载。
 
 3. **交互式导入双订阅并自动校验启动**（输入不回显、不留历史、自动备份旧配置为 `.bak`）：
    ```bash
@@ -92,7 +93,12 @@ curl -sS -o /dev/null --max-time 8 --noproxy '*' -w "youtube TLS=%{time_appconne
 curl -sS -o /dev/null --max-time 8 --noproxy '*' -w "googleapis TLS=%{time_appconnect}s HTTP=%{http_code}\n" https://generativelanguage.googleapis.com/
 curl -sS -o /dev/null --max-time 8 --noproxy '*' -w "accounts.google TLS=%{time_appconnect}s HTTP=%{http_code}\n" https://accounts.google.com/generate_204
 
-# 4. 验证仓库干净无凭证泄露
+# 4. 验证国内网站走本机直连（绝不能绕去美国或日本）
+curl -sS --max-time 8 --noproxy '*' https://myip.ipip.net; echo
+curl -sS --max-time 8 --noproxy '*' https://ip.3322.net; echo
+curl -sS -o /dev/null --max-time 8 --noproxy '*' -w "baidu TLS=%{time_appconnect}s HTTP=%{http_code}\n" https://www.baidu.com
+
+# 5. 验证仓库干净无凭证泄露
 git status --short
 ```
 

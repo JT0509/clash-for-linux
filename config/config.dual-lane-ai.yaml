@@ -30,6 +30,13 @@ dns:
   ipv6: true
   enhanced-mode: fake-ip
   fake-ip-range: 198.18.0.1/16
+  fake-ip-filter:
+    - localhost
+    - "*.lan"
+    - "*.local"
+    - "time.*.com"
+    - "ntp.*.com"
+    - "+.pool.ntp.org"
   default-nameserver:
     - 223.5.5.5
     - 119.29.29.29
@@ -141,22 +148,37 @@ proxy-groups:
 
 # ---- 分流规则（优先级从上到下）----
 rules:
-  # 0. 本地回环与局域网优先直连（防止 IDE 本地 MCP / IPC 误进代理）
+  # 0. 本地回环、局域网与 IPv6 私有段最优先直连（防止 IDE 本地 MCP / IPC / 局域网服务误进代理）
+  - DOMAIN,localhost,DIRECT
   - DOMAIN-SUFFIX,local,DIRECT
+  - DOMAIN-SUFFIX,lan,DIRECT
   - IP-CIDR,127.0.0.0/8,DIRECT,no-resolve
   - IP-CIDR,10.0.0.0/8,DIRECT,no-resolve
   - IP-CIDR,172.16.0.0/12,DIRECT,no-resolve
   - IP-CIDR,192.168.0.0/16,DIRECT,no-resolve
   - IP-CIDR,100.64.0.0/10,DIRECT,no-resolve
+  - IP-CIDR,169.254.0.0/16,DIRECT,no-resolve
+  - IP-CIDR6,::1/128,DIRECT,no-resolve
+  - IP-CIDR6,fc00::/7,DIRECT,no-resolve
+  - IP-CIDR6,fe80::/10,DIRECT,no-resolve
 
   # 1. 第 1 重锁：Linux 侧 Antigravity / Gemini 进程硬锁进日区
-  #    （Linux AGY 部署时请用 `ps -eo comm | grep -iE 'antigravity|language_server|gemini'` 核对实际进程名）
+  #    （language_server 通过路径正则限定在 /antigravity/ 目录，避免误抓其他 IDE 的同名进程；
+  #      部署时请用 `ps -eo comm,args | grep -iE 'antigravity|language_server|gemini|agy'` 核对）
   - PROCESS-NAME,antigravity,🇯🇵 Google / AGY 专属
   - PROCESS-NAME,Antigravity,🇯🇵 Google / AGY 专属
+  - PROCESS-NAME,agy-desktop-helper,🇯🇵 Google / AGY 专属
   - PROCESS-NAME,language_server_linux_x64,🇯🇵 Google / AGY 专属
   - PROCESS-NAME,language_server_linux_arm64,🇯🇵 Google / AGY 专属
-  - PROCESS-NAME,language_server,🇯🇵 Google / AGY 专属
+  - PROCESS-PATH-REGEX,(?i)/antigravity/.*language_server,🇯🇵 Google / AGY 专属
   - PROCESS-NAME,gemini,🇯🇵 Google / AGY 专属
+
+  # 1.5 浏览器侧 Google 广告追踪域拦截（避免普通网页内嵌广告白烧 3 倍日区家宽流量）
+  - DOMAIN-SUFFIX,doubleclick.com,REJECT
+  - DOMAIN-SUFFIX,doubleclick.net,REJECT
+  - DOMAIN-SUFFIX,googlesyndication.com,REJECT
+  - DOMAIN-SUFFIX,googleadservices.com,REJECT
+  - DOMAIN-SUFFIX,google-analytics.com,REJECT
 
   # 2. 第 2 重锁：官方全量 Google & YouTube GeoSite 库（防止同 Google 账号跨区裂脑）
   - GEOSITE,google,🇯🇵 Google / AGY 专属
@@ -198,6 +220,7 @@ rules:
   - IP-ASN,15169,🇯🇵 Google / AGY 专属,no-resolve
 
   # 5. OpenAI / Codex 显式锚定到主订阅（美区低共享节点），绝不误入 DIRECT 或日区
+  - GEOSITE,openai,PROXY
   - DOMAIN-SUFFIX,chatgpt.com,PROXY
   - DOMAIN-SUFFIX,openai.com,PROXY
   - DOMAIN-SUFFIX,oaistatic.com,PROXY
@@ -206,8 +229,8 @@ rules:
   - DOMAIN-SUFFIX,sora.com,PROXY
   - DOMAIN-SUFFIX,chatgpt.livekit.cloud,PROXY
 
-  # 6. 国内直连与兜底
+  # 6. 国内直连与兜底（「国内网站」默认首位为 DIRECT）
   - DOMAIN-SUFFIX,time.is,DIRECT
-  - GEOSITE,cn,DIRECT
-  - GEOIP,CN,DIRECT
+  - GEOSITE,cn,国内网站
+  - GEOIP,CN,国内网站
   - MATCH,漏网之鱼
