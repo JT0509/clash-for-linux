@@ -1,10 +1,13 @@
 # ============================================================================
-# mihomo (Clash.Meta) 双车道 AI 隔离主配置模板 —— Linux / Debian & Ubuntu
+# mihomo (Clash.Meta) 三车道 AI 熔断隔离主配置模板 —— Linux / Debian & Ubuntu
 # 适用于：
-#   - 车道 1（🇯🇵 Google / AGY 专属）：副订阅日区节点（默认优先匹配「日本家宽」，
-#     备选其他 1x 日本节点），通过五重零漏网规则锁死 Google / AGY / Gemini / YouTube
-#   - 车道 2（PROXY / 默认日常 + Codex / OpenAI）：主订阅自动续费大流量池
-#     （默认优先选择低共享原生美区节点）
+#   - 车道 1（🇯🇵 Google / AGY 专属）：副订阅原生日本家宽（中转2/中转1 同 IP 自动热备，
+#     备选普通日区节点），五重零漏网硬熔断（无 DIRECT / 无美区回落）
+#   - 车道 2（🤖 Codex / OpenAI 专属）：主订阅低共享原生美区专线（独立锁定，
+#     无 DIRECT / 无香港回落，可选一键切日本家宽）
+#   - 车道 3（PROXY / 纯日常外网）：与两大 AI 彻底解耦，可随意切换高速节点不影响 AI
+#   - DNS 防泄露：规则模式下三路隔离（国内走阿里/腾讯 DoH、Google 走日区 DoH、
+#     OpenAI 与其余海外走代理 DoH），彻底告别被迫开「全局模式」
 #
 # 使用方式（推荐）：
 #   sudo ./scripts/import-dual-lane.sh
@@ -23,42 +26,52 @@ ipv6: true
 external-controller: 127.0.0.1:9090
 external-ui: ui
 
-# ---- DNS（fake-ip 模式，TUN 依赖）----
+# ---- 规则模式零 DNS 泄露配置（三路精准分流 + fake-ip + respect-rules）----
 dns:
   enable: true
   listen: 0.0.0.0:1053
   ipv6: true
   enhanced-mode: fake-ip
   fake-ip-range: 198.18.0.1/16
+  fake-ip-range6: fdfe:dcba:9876::1/64
+  fake-ip-filter-mode: blacklist
   fake-ip-filter:
     - localhost
     - "*.lan"
     - "*.local"
+    - "*.arpa"
     - "time.*.com"
     - "ntp.*.com"
     - "+.pool.ntp.org"
+  respect-rules: true
   default-nameserver:
     - 223.5.5.5
     - 119.29.29.29
-  nameserver:
+    - 223.6.6.6
+  proxy-server-nameserver:
     - 223.5.5.5
     - 119.29.29.29
-    - https://doh.pub/dns-query
     - https://dns.alidns.com/dns-query
-  fallback:
-    - https://1.1.1.1/dns-query
-    - https://8.8.8.8/dns-query
-  fallback-filter:
-    geoip: true
-    geoip-code: CN
-    ipcidr:
-      - 240.0.0.0/4
-    domain:
-      - +.google.com
-      - +.googleapis.com
-      - +.youtube.com
-      - +.openai.com
-      - +.chatgpt.com
+    - https://doh.pub/dns-query
+  direct-nameserver:
+    - 223.5.5.5
+    - 119.29.29.29
+    - https://dns.alidns.com/dns-query
+    - https://doh.pub/dns-query
+  # 默认 nameserver 绝不混入国内 DNS -> 规则模式下实现 0 中国 DNS 泄露
+  nameserver:
+    - https://cloudflare-dns.com/dns-query#PROXY
+  nameserver-policy:
+    "geosite:cn,private":
+      - 223.5.5.5
+      - 119.29.29.29
+      - https://dns.alidns.com/dns-query
+      - https://doh.pub/dns-query
+    "geosite:google,youtube":
+      - "https://dns.google/dns-query#🇯🇵 Google / AGY 专属"
+    "geosite:openai":
+      - "https://cloudflare-dns.com/dns-query#🤖 Codex / OpenAI 专属"
+  fallback: []
 
 # ---- TUN 模式（接管 CLI / Antigravity / Codex 等全部进程）----
 tun:
@@ -73,7 +86,7 @@ tun:
   strict-route: false
   mtu: 9000
 
-# ---- GeoIP / GeoSite / ASN 数据源（五重零漏网规则依赖 geodata-mode: true）----
+# ---- GeoIP / GeoSite / ASN 数据源（五重零漏网规则与 DNS 策略均依赖 geodata-mode: true）----
 geodata-mode: true
 geo-auto-update: false
 geox-url:
@@ -84,7 +97,7 @@ geox-url:
 
 # ---- 双本地订阅 Provider（由 scripts/import-dual-lane.sh 以 600 权限写入）----
 proxy-providers:
-  # 副订阅：仅提取日本家宽节点（排第 1 位，作为 Google/AGY 默认出口）
+  # 副订阅：提取日本家宽双中转节点（供同 IP 自动故障转移组使用）
   jp_res_primary:
     type: file
     path: ./providers/jp_sub.yaml
@@ -92,16 +105,16 @@ proxy-providers:
     health-check:
       enable: false
 
-  # 副订阅：提取其余非家宽日本节点（如 1 倍普通日区，留作省流量/低延迟备选）
+  # 副订阅：提取其余非家宽日本节点（排除流量/到期说明项，留作手动应急备选）
   jp_res_fallback:
     type: file
     path: ./providers/jp_sub.yaml
     filter: "日本"
-    exclude-filter: "家宽"
+    exclude-filter: "家宽|剩余|流量|到期|重置"
     health-check:
       enable: false
 
-  # 主订阅：优先匹配低共享原生美区节点（排在 PROXY 顶部，服务 Codex 与日常流量）
+  # 主订阅：提取低共享原生美区节点（服务 Codex / OpenAI 专属组）
   main_us_preferred:
     type: file
     path: ./providers/main_sub.yaml
@@ -110,24 +123,34 @@ proxy-providers:
     health-check:
       enable: false
 
-  # 主订阅：其余非受限节点备选（排除香港/澳门/俄罗斯/乌克兰及说明项）
+  # 主订阅：其余高速节点（服务纯日常外网，排除说明项）
   main_other:
     type: file
     path: ./providers/main_sub.yaml
-    exclude-filter: "美国Z01|美国Z02|美国|US|香港|HK|Hong|澳门|MO|Macau|俄罗斯|RU|乌克兰|UA|下载专用|免费|剩余|流量|到期|过期|官网|重置|维护|群|地址"
+    exclude-filter: "美国Z01|美国Z02|美国|US|俄罗斯|RU|乌克兰|UA|下载专用|免费|剩余|流量|到期|过期|官网|重置|维护|群|地址"
     health-check:
       enable: false
 
-# ---- 极简双车道策略组 ----
+# ---- 极简三车道熔断策略组（两大 AI 组均不放 DIRECT，节点全挂只断连不漏真实 IP）----
 proxy-groups:
-  # 车道 1：Google / AGY / Gemini / YouTube 专属日区
+  # 车道 1：Google / AGY / Gemini / YouTube 专属日区（硬熔断）
   - name: "🇯🇵 Google / AGY 专属"
     type: select
+    proxies:
+      - "🇯🇵 日本家宽·双中转热备"
     use:
       - jp_res_primary
       - jp_res_fallback
 
-  # 车道 2：Codex / OpenAI 与全部非 Google 日常流量（默认首个美区节点，固定勿频繁切区）
+  # 车道 2：Codex / OpenAI 专属美区专线（与日常外网彻底解耦，硬熔断）
+  - name: "🤖 Codex / OpenAI 专属"
+    type: select
+    use:
+      - main_us_preferred
+    proxies:
+      - "🇯🇵 日本家宽·双中转热备"
+
+  # 车道 3：纯日常外网（GitHub / 浏览 / 下载，随意切节点不影响两大 AI）
   - name: PROXY
     type: select
     use:
@@ -146,6 +169,16 @@ proxy-groups:
       - PROXY
       - DIRECT
 
+  # 内部热备组：仅在日本家宽双中转之间做同 IP 自动故障转移（避免断流且不换出口 IP）
+  - name: "🇯🇵 日本家宽·双中转热备"
+    type: fallback
+    use:
+      - jp_res_primary
+    url: "https://www.gstatic.com/generate_204"
+    interval: 120
+    timeout: 5000
+    lazy: true
+
 # ---- 分流规则（优先级从上到下）----
 rules:
   # 0. 本地回环、局域网与 IPv6 私有段最优先直连（防止 IDE 本地 MCP / IPC / 局域网服务误进代理）
@@ -162,9 +195,9 @@ rules:
   - IP-CIDR6,fc00::/7,DIRECT,no-resolve
   - IP-CIDR6,fe80::/10,DIRECT,no-resolve
 
-  # 1. 第 1 重锁：Linux 侧 Antigravity / Gemini 进程硬锁进日区
+  # 1. 第 1 重锁：Linux 侧 Antigravity / Gemini / Codex 进程硬熔断锁
   #    （language_server 通过路径正则限定在 /antigravity/ 目录，避免误抓其他 IDE 的同名进程；
-  #      部署时请用 `ps -eo comm,args | grep -iE 'antigravity|language_server|gemini|agy'` 核对）
+  #      部署时请用 `ps -eo comm,args | grep -iE 'antigravity|language_server|gemini|agy|codex'` 核对）
   - PROCESS-NAME,antigravity,🇯🇵 Google / AGY 专属
   - PROCESS-NAME,Antigravity,🇯🇵 Google / AGY 专属
   - PROCESS-NAME,agy-desktop-helper,🇯🇵 Google / AGY 专属
@@ -172,8 +205,10 @@ rules:
   - PROCESS-NAME,language_server_linux_arm64,🇯🇵 Google / AGY 专属
   - PROCESS-PATH-REGEX,(?i)/antigravity/.*language_server,🇯🇵 Google / AGY 专属
   - PROCESS-NAME,gemini,🇯🇵 Google / AGY 专属
+  - PROCESS-NAME,codex,🤖 Codex / OpenAI 专属
+  - PROCESS-NAME,Codex,🤖 Codex / OpenAI 专属
 
-  # 1.5 浏览器侧 Google 广告追踪域拦截（避免普通网页内嵌广告白烧 3 倍日区家宽流量）
+  # 1.5 浏览器侧 Google 广告追踪域拦截（避免普通网页内嵌广告白占日本家宽带宽）
   - DOMAIN-SUFFIX,doubleclick.com,REJECT
   - DOMAIN-SUFFIX,doubleclick.net,REJECT
   - DOMAIN-SUFFIX,googlesyndication.com,REJECT
@@ -219,15 +254,15 @@ rules:
   - GEOIP,google,🇯🇵 Google / AGY 专属,no-resolve
   - IP-ASN,15169,🇯🇵 Google / AGY 专属,no-resolve
 
-  # 5. OpenAI / Codex 显式锚定到主订阅（美区低共享节点），绝不误入 DIRECT 或日区
-  - GEOSITE,openai,PROXY
-  - DOMAIN-SUFFIX,chatgpt.com,PROXY
-  - DOMAIN-SUFFIX,openai.com,PROXY
-  - DOMAIN-SUFFIX,oaistatic.com,PROXY
-  - DOMAIN-SUFFIX,oaiusercontent.com,PROXY
-  - DOMAIN-SUFFIX,ai.com,PROXY
-  - DOMAIN-SUFFIX,sora.com,PROXY
-  - DOMAIN-SUFFIX,chatgpt.livekit.cloud,PROXY
+  # 5. OpenAI / Codex 显式硬锁到独立 Codex 组（与日常流量解耦，绝不误入 DIRECT 或香港）
+  - GEOSITE,openai,🤖 Codex / OpenAI 专属
+  - DOMAIN-SUFFIX,chatgpt.com,🤖 Codex / OpenAI 专属
+  - DOMAIN-SUFFIX,openai.com,🤖 Codex / OpenAI 专属
+  - DOMAIN-SUFFIX,oaistatic.com,🤖 Codex / OpenAI 专属
+  - DOMAIN-SUFFIX,oaiusercontent.com,🤖 Codex / OpenAI 专属
+  - DOMAIN-SUFFIX,ai.com,🤖 Codex / OpenAI 专属
+  - DOMAIN-SUFFIX,sora.com,🤖 Codex / OpenAI 专属
+  - DOMAIN-SUFFIX,chatgpt.livekit.cloud,🤖 Codex / OpenAI 专属
 
   # 6. 国内直连与兜底（「国内网站」默认首位为 DIRECT）
   - DOMAIN-SUFFIX,time.is,DIRECT
